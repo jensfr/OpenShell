@@ -263,6 +263,8 @@ pub enum KubernetesRuntimeConfig {
     Pod(PodRuntimeConfig),
     /// Firecracker microVM runtime hosted by `openshell-sandboxd`.
     Firecracker(SandboxdRuntimeConfig),
+    /// QEMU microVM runtime hosted by `openshell-sandboxd`.
+    Qemu(SandboxdRuntimeConfig),
 }
 
 /// Runtime selected for a single sandbox.
@@ -351,8 +353,39 @@ impl KubernetesSandboxdConfig {
         default_image: String,
         admission: openshell_core::resource_admission::DriverAdmissionConfig,
     ) -> openshell_sandboxd_scheduler::config::NodeSchedulerConfig {
+        self.to_scheduler_config_with_runtimes(default_image, admission, None, &BTreeMap::new())
+    }
+
+    /// Convert the node settings and named Kubernetes runtime profiles into
+    /// the runtime-neutral scheduler configuration.
+    #[must_use]
+    pub fn to_scheduler_config_with_runtimes(
+        &self,
+        default_image: String,
+        admission: openshell_core::resource_admission::DriverAdmissionConfig,
+        default_runtime: Option<&str>,
+        runtimes: &BTreeMap<String, KubernetesRuntimeConfig>,
+    ) -> openshell_sandboxd_scheduler::config::NodeSchedulerConfig {
+        let runtime_backends = runtimes
+            .iter()
+            .filter_map(|(name, runtime)| {
+                let backend = match runtime {
+                    KubernetesRuntimeConfig::Firecracker(_) => "firecracker",
+                    KubernetesRuntimeConfig::Qemu(_) => "qemu",
+                    KubernetesRuntimeConfig::Pod(_) => return None,
+                };
+                Some((name.clone(), backend.to_string()))
+            })
+            .collect::<BTreeMap<_, _>>();
+        let default_backend = default_runtime
+            .and_then(|name| runtime_backends.get(name))
+            .cloned()
+            .unwrap_or_else(|| "firecracker".to_string());
         openshell_sandboxd_scheduler::config::NodeSchedulerConfig {
             default_image,
+            default_backend,
+            default_runtime: default_runtime.map(str::to_string),
+            runtime_backends,
             supervisor: openshell_sandboxd_scheduler::config::SupervisorEndpointConfig {
                 authority: self.supervisor_authority.clone(),
                 endpoints: self.supervisor_endpoints.clone(),
@@ -866,10 +899,18 @@ impl KubernetesComputeConfig {
             }
             match (self.scheduler, runtime) {
                 (KubernetesScheduler::Kubernetes, KubernetesRuntimeConfig::Pod(_))
-                | (KubernetesScheduler::Sandboxd, KubernetesRuntimeConfig::Firecracker(_)) => {}
+                | (
+                    KubernetesScheduler::Sandboxd,
+                    KubernetesRuntimeConfig::Firecracker(_) | KubernetesRuntimeConfig::Qemu(_),
+                ) => {}
                 (KubernetesScheduler::Kubernetes, KubernetesRuntimeConfig::Firecracker(_)) => {
                     return Err(format!(
                         "kubernetes.runtimes.{name} (type = \"firecracker\") requires scheduler = \"sandboxd\""
+                    ));
+                }
+                (KubernetesScheduler::Kubernetes, KubernetesRuntimeConfig::Qemu(_)) => {
+                    return Err(format!(
+                        "kubernetes.runtimes.{name} (type = \"qemu\") requires scheduler = \"sandboxd\""
                     ));
                 }
                 (KubernetesScheduler::Sandboxd, KubernetesRuntimeConfig::Pod(_)) => {
@@ -1043,8 +1084,13 @@ impl KubernetesComputeConfig {
                     allow_driver_config: self.allow_driver_config,
                     resource_admission: self.resource_admission.clone(),
                 };
-                node.to_scheduler_config(self.default_image.clone(), admission)
-                    .validate(external_discovery)?;
+                node.to_scheduler_config_with_runtimes(
+                    self.default_image.clone(),
+                    admission,
+                    self.default_runtime.as_deref(),
+                    &self.runtimes,
+                )
+                .validate(external_discovery)?;
                 Ok(())
             }
         }
@@ -2893,6 +2939,65 @@ mod tests {
         assert_eq!(cfg.default_runtime.as_deref(), Some("gvisor"));
         assert_eq!(cfg.runtimes.len(), 2);
         assert!(cfg.validate_configuration().is_ok());
+    }
+
+    #[test]
+    fn sandboxd_without_runtime_profiles_defaults_to_firecracker() {
+        let config = sample_node_config().to_scheduler_config(
+            "alpine:3".into(),
+            openshell_core::resource_admission::DriverAdmissionConfig::default(),
+        );
+
+        assert_eq!(config.backend_for_runtime(None).unwrap(), "firecracker");
+        assert!(config.backend_for_runtime(Some("qemu")).is_err());
+    }
+
+    #[test]
+    fn sandboxd_runtime_profiles_map_to_backend_names() {
+        let mut cfg = KubernetesComputeConfig {
+            scheduler: KubernetesScheduler::Sandboxd,
+            default_runtime: Some("qemu-x86".into()),
+            runtimes: BTreeMap::from([
+                (
+                    "qemu-x86".into(),
+                    KubernetesRuntimeConfig::Qemu(SandboxdRuntimeConfig::default()),
+                ),
+                (
+                    "firecracker".into(),
+                    KubernetesRuntimeConfig::Firecracker(SandboxdRuntimeConfig::default()),
+                ),
+            ]),
+            sandboxd: Some(sample_node_config()),
+            supervisor_topology: Some(SupervisorTopology::Gateway),
+            shared_supervisor: Some(SharedSupervisorConfig {
+                service_name: "openshell-supervisor".into(),
+                service_namespace: "openshell".into(),
+                runtime_port: 7443,
+                token_secret_name: "openshell-supervisor-token".into(),
+                service_account_name: None,
+                require_identity_token: false,
+            }),
+            ..KubernetesComputeConfig::default()
+        };
+        let node_config = cfg.sandboxd.as_ref().unwrap();
+        let scheduler_config = node_config.to_scheduler_config_with_runtimes(
+            cfg.default_image.clone(),
+            openshell_core::resource_admission::DriverAdmissionConfig::default(),
+            cfg.default_runtime.as_deref(),
+            &cfg.runtimes,
+        );
+        assert_eq!(scheduler_config.default_backend, "qemu");
+        assert_eq!(scheduler_config.backend_for_runtime(None).unwrap(), "qemu");
+        assert_eq!(
+            scheduler_config
+                .backend_for_runtime(Some("firecracker"))
+                .unwrap(),
+            "firecracker"
+        );
+        assert!(cfg.validate_configuration().is_ok());
+
+        cfg.scheduler = KubernetesScheduler::Kubernetes;
+        assert!(cfg.validate_configuration().is_err());
     }
 
     fn sample_node_config() -> KubernetesSandboxdConfig {

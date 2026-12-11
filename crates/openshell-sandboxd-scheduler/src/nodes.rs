@@ -402,6 +402,7 @@ pub fn view_of(status: &proto::NodeStatus, evidence: &EvidenceRegistry) -> NodeV
         name: status.node_name.clone(),
         connected: true,
         draining: status.draining,
+        backend_name: status.backend.as_ref().map(|backend| backend.name.clone()),
         backend_supported,
         max_instances: status.max_instances,
         instance_count: status.instance_count,

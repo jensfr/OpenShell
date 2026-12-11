@@ -32,6 +32,8 @@ pub struct NodeView {
     pub name: String,
     pub connected: bool,
     pub draining: bool,
+    /// Backend name reported by the node daemon, when available.
+    pub backend_name: Option<String>,
     /// Whether the node runs a runtime backend whose fence evidence the
     /// scheduler's `EvidenceRegistry` validates.
     pub backend_supported: bool,
@@ -92,10 +94,16 @@ impl NodeView {
 /// Rank candidate nodes for `demand`, best first.
 #[must_use]
 pub fn rank(nodes: &[NodeView], demand: Demand, image: &str, workspace: &str) -> Vec<String> {
-    let mut candidates = nodes
-        .iter()
-        .filter(|node| node.fits(demand))
-        .collect::<Vec<_>>();
+    rank_candidates(nodes.iter(), demand, image, workspace)
+}
+
+fn rank_candidates<'a>(
+    nodes: impl Iterator<Item = &'a NodeView>,
+    demand: Demand,
+    image: &str,
+    workspace: &str,
+) -> Vec<String> {
+    let mut candidates = nodes.filter(|node| node.fits(demand)).collect::<Vec<_>>();
     candidates.sort_by_key(|node| {
         (
             !node.has_image(image),
@@ -109,6 +117,21 @@ pub fn rank(nodes: &[NodeView], demand: Demand, image: &str, workspace: &str) ->
         .into_iter()
         .map(|node| node.name.clone())
         .collect()
+}
+
+/// Rank nodes that run the requested backend.
+#[must_use]
+pub fn rank_for_backend(
+    nodes: &[NodeView],
+    demand: Demand,
+    image: &str,
+    workspace: &str,
+    backend_name: &str,
+) -> Vec<String> {
+    let matching = nodes
+        .iter()
+        .filter(|node| node.backend_name.as_deref() == Some(backend_name));
+    rank_candidates(matching, demand, image, workspace)
 }
 
 #[cfg(test)]
@@ -171,6 +194,71 @@ mod tests {
             .push(format!("sha256:{}", "c".repeat(64)));
         assert!(cached.has_image(&format!("registry/x@sha256:{}", "c".repeat(64))));
         assert!(!cached.has_image("registry/x:latest"));
+    }
+
+    #[test]
+    fn rank_for_backend_never_mixes_node_backends() {
+        let mut firecracker = node("fc", 8192);
+        firecracker.backend_name = Some("firecracker".into());
+        let mut qemu = node("qemu", 2048);
+        qemu.backend_name = Some("qemu".into());
+        assert_eq!(
+            rank_for_backend(
+                &[firecracker.clone(), qemu.clone()],
+                DEMAND,
+                "image",
+                "w",
+                "qemu"
+            ),
+            ["qemu"]
+        );
+        assert_eq!(
+            rank_for_backend(
+                &[firecracker.clone(), qemu],
+                DEMAND,
+                "image",
+                "w",
+                "firecracker"
+            ),
+            ["fc"]
+        );
+        assert!(rank_for_backend(&[firecracker], DEMAND, "image", "w", "unknown").is_empty());
+    }
+
+    #[test]
+    fn firecracker_ranking_keeps_cache_preference_and_rejects_unqualified_nodes() {
+        const IMAGE: &str = "alpine:3";
+        let firecracker = |name, free_memory| NodeView {
+            backend_name: Some("firecracker".into()),
+            ..node(name, free_memory)
+        };
+        let mut cached = firecracker("cached-firecracker", 8192);
+        cached
+            .image_references
+            .insert(IMAGE.into(), "sha256:a".into());
+        cached.cached_images.push("sha256:a".into());
+        let tight = firecracker("tight-firecracker", 1024);
+        let unqualified = NodeView {
+            backend_supported: false,
+            ..firecracker("unqualified-firecracker", 640)
+        };
+        let mut qemu = NodeView {
+            backend_name: Some("qemu".into()),
+            ..node("cached-qemu", 640)
+        };
+        qemu.image_references.clone_from(&cached.image_references);
+        qemu.cached_images.clone_from(&cached.cached_images);
+
+        assert_eq!(
+            rank_for_backend(
+                &[qemu, unqualified, tight, cached],
+                DEMAND,
+                IMAGE,
+                "w",
+                "firecracker"
+            ),
+            ["cached-firecracker", "tight-firecracker"]
+        );
     }
 
     #[test]

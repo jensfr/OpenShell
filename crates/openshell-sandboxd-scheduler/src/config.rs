@@ -2,6 +2,7 @@
 
 //! Configuration for `openshell-sandboxd-scheduler`.
 
+use std::collections::BTreeMap;
 use std::net::SocketAddr;
 use std::path::PathBuf;
 
@@ -14,6 +15,14 @@ use serde::{Deserialize, Serialize};
 pub struct NodeSchedulerConfig {
     /// Image used when a sandbox spec omits one.
     pub default_image: String,
+    /// Backend used when no named runtime profile is requested.
+    pub default_backend: String,
+    /// Default named runtime selected when a sandbox omits `template.runtime`.
+    #[serde(default)]
+    pub default_runtime: Option<String>,
+    /// Named runtime profiles mapped to their node backend names.
+    #[serde(default)]
+    pub runtime_backends: BTreeMap<String, String>,
     pub supervisor: SupervisorEndpointConfig,
     pub nodes: NodesConfig,
     #[serde(default)]
@@ -172,12 +181,40 @@ impl Default for SchedulingConfig {
 }
 
 impl NodeSchedulerConfig {
+    /// Resolve a requested named runtime to its node backend.
+    pub fn backend_for_runtime(&self, requested: Option<&str>) -> Result<&str, String> {
+        let requested = requested.map(str::trim).filter(|name| !name.is_empty());
+        let profile = requested.or(self.default_runtime.as_deref());
+        let Some(name) = profile else {
+            return Ok(self.default_backend.as_str());
+        };
+        self.runtime_backends
+            .get(name)
+            .map(String::as_str)
+            .ok_or_else(|| format!("runtime '{name}' has no sandboxd backend mapping"))
+    }
+
     /// Validate scheduler configuration.
     ///
     /// When `external_discovery` is true (e.g., Kubernetes `EndpointSlice`
     /// discovery feeds [`crate::nodes::NodePool::sync_addresses`]), neither
     /// `nodes.static_nodes` nor `nodes.dns` is required.
     pub fn validate(&self, external_discovery: bool) -> Result<(), String> {
+        if self.default_backend.trim().is_empty()
+            || self
+                .runtime_backends
+                .values()
+                .any(|backend| backend.trim().is_empty())
+        {
+            return Err("sandboxd backend names must not be empty".into());
+        }
+        if let Some(name) = &self.default_runtime
+            && !self.runtime_backends.contains_key(name)
+        {
+            return Err(format!(
+                "default runtime '{name}' has no sandboxd backend mapping"
+            ));
+        }
         if self.supervisor.endpoints.is_empty() {
             return Err(
                 "supervisor.endpoints must name the shared supervisor's routed listener"
@@ -219,5 +256,50 @@ impl NodeSchedulerConfig {
             return Err("nodes.rpc_timeouts values must be greater than zero".to_string());
         }
         Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn backend_selection_uses_requested_or_default_runtime() {
+        let config = NodeSchedulerConfig {
+            default_image: "image:latest".into(),
+            default_backend: "firecracker".into(),
+            default_runtime: Some("qemu-x86".into()),
+            runtime_backends: BTreeMap::from([
+                ("future-vmm".into(), "future-vmm".into()),
+                ("qemu-x86".into(), "qemu".into()),
+            ]),
+            supervisor: SupervisorEndpointConfig {
+                authority: "supervisor".into(),
+                endpoints: Vec::new(),
+            },
+            nodes: NodesConfig {
+                static_nodes: Vec::new(),
+                dns: None,
+                port: 7700,
+                tls: NodeTlsConfig {
+                    certificate: PathBuf::from("cert"),
+                    private_key: PathBuf::from("key"),
+                    ca: PathBuf::from("ca"),
+                    server_name: "node".into(),
+                },
+                rpc_timeouts: RpcTimeouts::default(),
+            },
+            defaults: SandboxDefaults::default(),
+            limits: SandboxLimits::default(),
+            scheduling: SchedulingConfig::default(),
+            sandbox_log_level: "info".into(),
+            admission: openshell_core::resource_admission::DriverAdmissionConfig::default(),
+        };
+        assert_eq!(config.backend_for_runtime(None).unwrap(), "qemu");
+        assert_eq!(
+            config.backend_for_runtime(Some("future-vmm")).unwrap(),
+            "future-vmm"
+        );
+        assert!(config.backend_for_runtime(Some("missing")).is_err());
     }
 }

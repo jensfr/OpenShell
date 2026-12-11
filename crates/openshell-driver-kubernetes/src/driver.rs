@@ -8769,6 +8769,12 @@ fn resolve_pod_runtime_selection<'a>(
         } => Err(format!(
             "runtime '{name}' (type = \"firecracker\") requires scheduler = \"sandboxd\""
         )),
+        crate::ResolvedRuntime::Named {
+            name,
+            config: crate::KubernetesRuntimeConfig::Qemu(_),
+        } => Err(format!(
+            "runtime '{name}' (type = \"qemu\") requires scheduler = \"sandboxd\""
+        )),
     }
 }
 

@@ -55,7 +55,7 @@ use tracing::{info, warn};
 use crate::boundary::NodeBoundarySpec;
 use crate::config::NodeSchedulerConfig;
 use crate::nodes::NodePool;
-use crate::scheduler::{Demand, rank};
+use crate::scheduler::{Demand, rank_for_backend};
 
 const WORKDIR: &str = "/sandbox";
 const STATUS_INTERVAL: Duration = Duration::from_secs(1);
@@ -328,6 +328,8 @@ impl NodeSchedulerDriver {
             .spec
             .as_ref()
             .ok_or_else(|| Status::invalid_argument("sandbox spec is required"))?;
+        self.backend_for_sandbox(sandbox)
+            .map_err(Status::invalid_argument)?;
         if spec
             .resource_requirements
             .as_ref()
@@ -347,6 +349,15 @@ impl NodeSchedulerDriver {
         }
         self.demand(sandbox)?;
         Ok(())
+    }
+
+    fn backend_for_sandbox(&self, sandbox: &DriverSandbox) -> Result<&str, String> {
+        let requested = sandbox
+            .spec
+            .as_ref()
+            .and_then(|spec| spec.template.as_ref())
+            .map(|template| template.runtime.as_str());
+        self.config.backend_for_runtime(requested)
     }
 
     async fn admit_launch(
@@ -393,18 +404,32 @@ impl NodeSchedulerDriver {
         generation: &str,
         demand: Demand,
         image: &str,
+        backend_name: &str,
         pinned: Option<&str>,
     ) -> Result<(String, String), Status> {
         let started = Instant::now();
+        let views = self.nodes.views();
+        let has_backend_node = views
+            .iter()
+            .any(|view| view.backend_name.as_deref() == Some(backend_name));
         let candidates = pinned.map_or_else(
-            || rank(&self.nodes.views(), demand, image, &record.workspace),
-            |node| vec![node.to_string()],
+            || rank_for_backend(&views, demand, image, &record.workspace, backend_name),
+            |node| {
+                views
+                    .iter()
+                    .any(|view| {
+                        view.name == node && view.backend_name.as_deref() == Some(backend_name)
+                    })
+                    .then(|| node.to_string())
+                    .into_iter()
+                    .collect()
+            },
         );
         if candidates.is_empty() {
-            if !self.nodes.any_connected() {
-                return Err(Status::unavailable(
-                    "no openshell-sandboxd daemon is connected",
-                ));
+            if !self.nodes.any_connected() || !has_backend_node {
+                return Err(Status::unavailable(format!(
+                    "no connected openshell-sandboxd node runs backend '{backend_name}'"
+                )));
             }
             return Err(Status::resource_exhausted(
                 "no node has capacity for this sandbox",
@@ -470,11 +495,21 @@ impl NodeSchedulerDriver {
         }
         let demand = self.demand(sandbox)?;
         let image = self.image(sandbox);
+        let backend_name = self
+            .backend_for_sandbox(sandbox)
+            .map_err(Status::invalid_argument)?;
         let _permits = self.admit_launch(&record.workspace).await?;
         let started = Instant::now();
 
         let (node_name, reservation_id) = self
-            .place(&record, &generation, demand, &image, pinned.as_deref())
+            .place(
+                &record,
+                &generation,
+                demand,
+                &image,
+                backend_name,
+                pinned.as_deref(),
+            )
             .await?;
         record.phase = PlacementPhase::Placing;
         record.node = Some(node_name.clone());
