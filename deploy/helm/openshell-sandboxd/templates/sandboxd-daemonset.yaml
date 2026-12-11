@@ -27,6 +27,7 @@ spec:
         checksum/config: {{ .Values.node | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
+      serviceAccountName: {{ $name }}-node
       # Host network: TAP devices and the nftables fence live in the node's
       # network namespace. Host PID: daemonized instances outlive the node
       # container across rolling upgrades and are adopted on restart.

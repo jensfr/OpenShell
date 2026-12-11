@@ -2,6 +2,7 @@
 
 suite: openshell-sandboxd umbrella chart
 templates:
+  - templates/node-serviceaccount.yaml
   - templates/sandboxd-configmap.yaml
   - templates/sandboxd-daemonset.yaml
   - templates/rbac.yaml
@@ -13,6 +14,22 @@ tests:
       name: openshell
       namespace: openshell
     asserts:
+      - template: templates/node-serviceaccount.yaml
+        isKind:
+          of: ServiceAccount
+      - template: templates/node-serviceaccount.yaml
+        equal:
+          path: apiVersion
+          value: v1
+      - template: templates/node-serviceaccount.yaml
+        equal:
+          path: automountServiceAccountToken
+          value: false
+      - template: templates/sandboxd-daemonset.yaml
+        documentIndex: 0
+        equal:
+          path: spec.template.spec.serviceAccountName
+          value: openshell-sandboxd-node
       - template: templates/sandboxd-configmap.yaml
         isKind:
           of: ConfigMap
