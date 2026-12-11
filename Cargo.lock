@@ -5676,6 +5676,7 @@ dependencies = [
  "openshell-crypto",
  "openshell-sandboxd-backend-firecracker",
  "openshell-sandboxd-backend-interface",
+ "openshell-sandboxd-backend-qemu",
  "openshell-sandboxd-common",
  "openshell-sandboxd-proto",
  "prost",
@@ -5718,6 +5719,21 @@ dependencies = [
  "openshell-sandboxd-common",
  "serde",
  "thiserror 2.0.20",
+ "tokio",
+]
+
+[[package]]
+name = "openshell-sandboxd-backend-qemu"
+version = "0.0.0"
+dependencies = [
+ "anyhow",
+ "futures",
+ "nix 0.29.0",
+ "openshell-sandboxd-backend-interface",
+ "openshell-sandboxd-common",
+ "serde",
+ "serde_json",
+ "tempfile",
  "tokio",
 ]
 
@@ -5767,6 +5783,7 @@ dependencies = [
  "openshell-sandbox-backend",
  "openshell-sandboxd-backend-firecracker",
  "openshell-sandboxd-backend-interface",
+ "openshell-sandboxd-backend-qemu",
  "openshell-sandboxd-common",
  "openshell-sandboxd-proto",
  "openshell-supervisor-control",

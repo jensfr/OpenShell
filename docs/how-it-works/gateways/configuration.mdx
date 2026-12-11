@@ -1816,6 +1816,18 @@ instead of `service_name`. Use the opt-in umbrella chart
 `deploy/helm/openshell-sandboxd` to deploy the DaemonSet, headless Service,
 `EndpointSlice` RBAC, and gateway configuration together.
 
+Named `firecracker` and `qemu` runtime profiles select nodes that report the
+matching backend. If `default_runtime` is unset, requests without a runtime
+profile keep the Firecracker default.
+
+```toml
+[openshell.drivers.kubernetes]
+default_runtime = "qemu-x86"
+
+[openshell.drivers.kubernetes.runtimes.qemu-x86]
+type = "qemu"
+```
+
 #### Experimental warm capacity
 
 Warm pooling is disabled by default. Set `warm_pool.enabled = true` on every
@@ -1966,6 +1978,8 @@ runtime_class_name = "nvidia"
 Runtime names must be valid Kubernetes DNS labels, and `default_runtime` must
 match an entry in `runtimes`. When a `pod` runtime sets `runtime_class_name`,
 requests that also pass a conflicting `runtime_class_name` are rejected.
+With `scheduler = "sandboxd"`, supported runtime types are `firecracker` and
+`qemu`; the scheduler only sends each request to nodes reporting that backend.
 
 ### Sandbox identity through the SPIFFE Broker API
 

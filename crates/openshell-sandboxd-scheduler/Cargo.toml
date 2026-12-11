@@ -10,8 +10,9 @@ license.workspace = true
 repository.workspace = true
 
 [features]
-default = ["firecracker"]
+default = ["firecracker", "qemu"]
 firecracker = ["dep:openshell-sandboxd-backend-firecracker"]
+qemu = ["dep:openshell-sandboxd-backend-qemu"]
 
 [dependencies]
 anyhow = { workspace = true }
@@ -20,6 +21,7 @@ openshell-core = { path = "../openshell-core" }
 openshell-crypto = { workspace = true }
 openshell-isolation-interface = { path = "../openshell-isolation-interface" }
 openshell-sandboxd-backend-firecracker = { path = "../openshell-sandboxd-backend-firecracker", optional = true }
+openshell-sandboxd-backend-qemu = { path = "../openshell-sandboxd-backend-qemu", optional = true }
 openshell-sandboxd-backend-interface = { path = "../openshell-sandboxd-backend-interface" }
 openshell-sandboxd-common = { path = "../openshell-sandboxd-common" }
 openshell-sandboxd-proto = { path = "../openshell-sandboxd-proto" }

@@ -33,6 +33,8 @@ pub mod capability {
     pub const GRACEFUL_FLUSH_STOP: &str = "graceful-flush-stop";
     /// The host-to-guest control channel is vsock, initiated by the host only.
     pub const HOST_VSOCK_CONTROL: &str = "host-initiated-vsock-control";
+    /// Each instance needs a host-unique guest vsock CID.
+    pub const UNIQUE_GUEST_VSOCK_CID: &str = "unique-guest-vsock-cid";
     /// Running instances outlive `openshell-sandboxd` and are adopted by PID and start time.
     pub const PROCESS_ADOPTION: &str = "process-adoption";
     /// Each instance process runs chrooted as a dedicated user in its own cgroup.
@@ -180,6 +182,15 @@ pub trait NodeBackend: Send + Sync {
 
     /// Host identity an instance runs as and that owns its TAP device.
     fn host_identity(&self, host_id: Option<u32>) -> HostIdentity;
+
+    /// Return the guest CID when this backend uses a host-unique vsock CID.
+    ///
+    /// `openshell-sandboxd` reserves the returned CID while an instance is
+    /// active and refuses collisions. Backends using per-instance transports,
+    /// such as Firecracker's per-VM hybrid-vsock socket, return `None`.
+    fn guest_vsock_cid(&self, _instance_id: &str) -> Option<u32> {
+        None
+    }
 
     /// Wrap `openshell-sandboxd`'s verified [`NetworkFenceEvidence`] into this
     /// backend's canonical JSON evidence schema.

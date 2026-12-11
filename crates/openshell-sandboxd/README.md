@@ -5,7 +5,7 @@
 
 `openshell-sandboxd` is a Linux host daemon intended to run on Kubernetes as a
 privileged `DaemonSet`. It runs OpenShell sandboxes directly on worker nodes in
-Firecracker microVMs for the gateway's in-process node scheduler
+Firecracker or QEMU microVMs for the gateway's in-process node scheduler
 (`scheduler = "sandboxd"`). Because sandboxes are scheduled directly onto
 `openshell-sandboxd` daemons with no per-sandbox Kubernetes Pods or API writes,
 it lets you scale sandboxed workloads past Kubernetes Pod density and API limits
@@ -63,13 +63,36 @@ README for the full values reference).
 
 ### 1. Prepare worker nodes and the guest kernel
 
-Worker nodes need `/dev/kvm`, `/dev/net/tun`, `nftables`, cgroup v2, and an
-unused UID/GID block for Firecracker `jailer` (defaults: `200000` with `4096`
-IDs). Label dedicated VM worker nodes:
+Worker nodes need `/dev/kvm`, `/dev/net/tun`, `nftables`, and cgroup v2.
+Firecracker `jailer` mode also needs an unused UID/GID block (defaults:
+`200000` with `4096` IDs). QEMU workers need `/dev/vhost-vsock` and a
+worker-installed QEMU binary, ELF loader, shared libraries, firmware, and ROM
+data. The chart mounts
+these inputs read-only and does not add another QEMU binary to the daemon
+image. Label dedicated VM worker nodes:
 
 ```shell
 kubectl label node <node-name> openshell.ai/node-runtime=firecracker
 ```
+
+For QEMU workers, use a separate node label and matching `node.qemu.*` values
+in the chart. QEMU mode uses x86 `q35`, KVM acceleration, and direct process
+mode. It boots the configured guest kernel and disks, uses a TAP device for
+networking, and connects host shutdown control through `/dev/vhost-vsock`. It
+does not use Kata's shim or Firecracker's jailer.
+The shutdown request starts from the host, but the backend does not filter
+guest-initiated VSOCK connections or create a per-VM VSOCK namespace. The
+DaemonSet uses the worker's host network namespace, which is the global VSOCK
+namespace. Treat access to host VSOCK listeners as a security review blocker
+before deploying on a shared worker. The evidence schema does not claim VSOCK
+isolation.
+
+The chart's `hostBinaryPath`, `hostFirmwarePath`, and `hostDataPath` values must
+point to existing worker inputs. `binary`, `firmwareDir`, and `dataDir` name
+their mount paths inside the daemon container. Use the worker's actual paths;
+the chart does not assume a distribution-specific QEMU layout. When the host
+binary needs its host loader and libraries, configure both the loader path pair
+and the library path pairs.
 
 Build the pinned uncompressed guest kernel (`vmlinux` / `Image`):
 
@@ -147,6 +170,15 @@ service_account_name = "openshell-sandboxd"
 type = "firecracker"
 ```
 
+For QEMU workers, add a QEMU runtime profile and set it as `default_runtime` or
+select it from a sandbox template. The scheduler places each profile only on
+nodes that report its matching backend name.
+
+```toml
+[openshell.drivers.kubernetes.runtimes.qemu-x86]
+type = "qemu"
+```
+
 - Requires `supervisor_topology = "gateway"` and a configured
   `shared_supervisor`. Incompatible with `warm_pool.enabled = true` and
   `type = "pod"` runtimes.
@@ -194,9 +226,8 @@ Placement runs in memory over the scheduler's live node view
   block-level image loading without full layer download and ext4
   materialization on cold starts, plus image cache eviction/pre-warming.
 - [ ] **Additional backends**: implement `NodeBackend` adapters for **Cloud
-  Hypervisor**, **QEMU**, and **gVisor**, and wire per-sandbox runtime backend
-  filtering in `openshell-sandboxd-scheduler`.
+  Hypervisor** and **gVisor**.
 - [ ] **GPU / VFIO passthrough**: PCIe device assignment for GPU workloads
-  (alongside Cloud Hypervisor / QEMU).
+  (alongside Cloud Hypervisor).
 - [ ] **Node draining & multi-replica gateway HA**: graceful drain during
   DaemonSet rollouts and multi-replica scheduler coordination.

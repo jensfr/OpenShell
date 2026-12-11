@@ -25,6 +25,15 @@ pub fn check_evidence_schema(description: &BackendDescription) -> anyhow::Result
             description.fence_evidence_schema
         );
     }
+    #[cfg(feature = "qemu")]
+    if description.binding.name == openshell_sandboxd_backend_qemu::BACKEND_NAME {
+        anyhow::ensure!(
+            description.fence_evidence_schema
+                == openshell_sandboxd_backend_qemu::evidence::FENCE_SCHEMA,
+            "QEMU backend advertised unexpected evidence schema '{}'",
+            description.fence_evidence_schema
+        );
+    }
     Ok(())
 }
 
@@ -39,6 +48,16 @@ pub fn select(config: &NodeConfig) -> anyhow::Result<Arc<dyn NodeBackend>> {
             .ok_or_else(|| anyhow::anyhow!("backend 'firecracker' needs a [firecracker] table"))?;
         let backend =
             openshell_sandboxd_backend_firecracker::FirecrackerBackend::probe(firecracker)?;
+        check_evidence_schema(backend.describe())?;
+        return Ok(Arc::new(backend));
+    }
+    #[cfg(feature = "qemu")]
+    if config.backend == openshell_sandboxd_backend_qemu::BACKEND_NAME {
+        let qemu = config
+            .qemu
+            .clone()
+            .ok_or_else(|| anyhow::anyhow!("backend 'qemu' needs a [qemu] table"))?;
+        let backend = openshell_sandboxd_backend_qemu::QemuBackend::probe(qemu)?;
         check_evidence_schema(backend.describe())?;
         return Ok(Arc::new(backend));
     }

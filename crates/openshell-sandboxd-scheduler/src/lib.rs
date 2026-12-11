@@ -33,5 +33,11 @@ pub fn default_evidence_registry() -> Arc<EvidenceRegistry> {
             openshell_sandboxd_backend_firecracker::evidence::FirecrackerEvidenceValidator,
         ));
     }
+    #[cfg(feature = "qemu")]
+    {
+        registry.register(Arc::new(
+            openshell_sandboxd_backend_qemu::evidence::QemuEvidenceValidator,
+        ));
+    }
     Arc::new(registry)
 }

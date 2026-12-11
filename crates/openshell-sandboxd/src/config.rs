@@ -11,6 +11,8 @@ use serde::Deserialize;
 pub use openshell_sandboxd_backend_firecracker::config::{
     FirecrackerConfig, JailerConfig, ProcessMode,
 };
+#[cfg(feature = "qemu")]
+pub use openshell_sandboxd_backend_qemu::config::QemuConfig;
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -30,6 +32,10 @@ pub struct NodeConfig {
     #[cfg(feature = "firecracker")]
     #[serde(default)]
     pub firecracker: Option<FirecrackerConfig>,
+    /// QEMU adapter settings; required when `backend = "qemu"`.
+    #[cfg(feature = "qemu")]
+    #[serde(default)]
+    pub qemu: Option<QemuConfig>,
     /// Guest kernel and init binaries; required by VM backends (`WorkloadKind::VmDisks`).
     #[serde(default)]
     pub guest: Option<GuestConfig>,
@@ -204,6 +210,10 @@ pub fn check_backend_name(name: &str) -> anyhow::Result<()> {
     if name == openshell_sandboxd_backend_firecracker::BACKEND_NAME {
         return Ok(());
     }
+    #[cfg(feature = "qemu")]
+    if name == openshell_sandboxd_backend_qemu::BACKEND_NAME {
+        return Ok(());
+    }
     if PLANNED_BACKENDS.contains(&name) {
         anyhow::bail!("runtime backend '{name}' is planned but not implemented yet");
     }
@@ -254,6 +264,15 @@ impl NodeConfig {
                 "backend 'firecracker' needs a [guest] table"
             );
         }
+        #[cfg(feature = "qemu")]
+        if self.backend == openshell_sandboxd_backend_qemu::BACKEND_NAME {
+            let qemu = self
+                .qemu
+                .as_ref()
+                .ok_or_else(|| anyhow::anyhow!("backend 'qemu' needs a [qemu] table"))?;
+            qemu.validate()?;
+            anyhow::ensure!(self.guest.is_some(), "backend 'qemu' needs a [guest] table");
+        }
         Ok(())
     }
 }
@@ -285,6 +304,13 @@ disk_mib = 8192
 max_instances = 4
 "#;
     const FIRECRACKER_TABLE: &str = "[firecracker]\nbinary = \"/fc\"\nprocess_mode = \"direct\"\n";
+    #[cfg(feature = "qemu")]
+    const QEMU_TABLE: &str = concat!(
+        "[qemu]\n",
+        "binary = \"/host/qemu-system-x86_64\"\n",
+        "firmware_dir = \"/host/firmware\"\n",
+        "data_dir = \"/host/qemu-data\"\n",
+    );
 
     fn parse(text: &str) -> anyhow::Result<NodeConfig> {
         let config: NodeConfig = toml::from_str(text)?;
@@ -314,12 +340,39 @@ max_instances = 4
             .to_string();
             assert!(planned.contains("planned but not implemented"), "{planned}");
         }
-        let unknown = parse(&format!("backend = \"qemu\"\n{BASE}{FIRECRACKER_TABLE}"))
+        let unknown = parse(&format!("backend = \"kata\"\n{BASE}{FIRECRACKER_TABLE}"))
             .unwrap_err()
             .to_string();
         assert!(unknown.contains("unknown runtime backend"), "{unknown}");
         let missing = parse(BASE).unwrap_err().to_string();
         assert!(missing.contains("[firecracker]"), "{missing}");
+        #[cfg(feature = "qemu")]
+        {
+            let missing_qemu = parse(&format!("backend = \"qemu\"\n{BASE}{FIRECRACKER_TABLE}"))
+                .unwrap_err()
+                .to_string();
+            assert!(missing_qemu.contains("[qemu]"), "{missing_qemu}");
+        }
+    }
+
+    #[cfg(feature = "qemu")]
+    #[test]
+    fn qemu_backend_config_is_accepted_and_validated() {
+        let config = parse(&format!("backend = \"qemu\"\n{BASE}{QEMU_TABLE}")).unwrap();
+        assert_eq!(config.backend, "qemu");
+        assert_eq!(
+            config.qemu.unwrap().binary,
+            PathBuf::from("/host/qemu-system-x86_64")
+        );
+
+        let missing_libraries = format!(
+            "backend = \"qemu\"\n{BASE}[qemu]\nbinary = \"/qemu\"\ndynamic_linker = \"/loader\"\nfirmware_dir = \"/firmware\"\ndata_dir = \"/data\"\n"
+        );
+        let error = parse(&missing_libraries).unwrap_err().to_string();
+        assert!(
+            error.contains("dynamic_linker and qemu.library_path"),
+            "{error}"
+        );
     }
 
     #[test]

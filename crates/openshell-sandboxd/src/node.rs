@@ -50,6 +50,8 @@ struct NodeState {
     pending_slots: BTreeSet<u32>,
     /// Host IDs allocated to sandboxes whose first instance is being prepared.
     pending_host_ids: BTreeSet<u32>,
+    /// Host-unique guest vsock CIDs allocated to instances being prepared.
+    pending_vsock_cids: BTreeSet<u32>,
     draining: bool,
     revision: u64,
     /// Ruleset digest of the fence installed at startup.
@@ -173,6 +175,30 @@ fn random_instance_id() -> Result<String, Status> {
     let bytes = openshell_crypto::random_bytes::<5>()
         .map_err(|error| internal("generate instance ID", error))?;
     Ok(hex::encode(bytes))
+}
+
+const INSTANCE_ID_ALLOCATION_ATTEMPTS: usize = 128;
+
+fn allocate_instance_id_with(
+    used_vsock_cids: &BTreeSet<u32>,
+    mut next_instance_id: impl FnMut() -> Result<String, Status>,
+    guest_vsock_cid: impl Fn(&str) -> Option<u32>,
+) -> Result<(String, Option<u32>), Status> {
+    for _ in 0..INSTANCE_ID_ALLOCATION_ATTEMPTS {
+        let instance_id = next_instance_id()?;
+        if !is_valid_instance_id(&instance_id) {
+            continue;
+        }
+        let Some(cid) = guest_vsock_cid(&instance_id) else {
+            return Ok((instance_id, None));
+        };
+        if cid > 2 && cid != u32::MAX && !used_vsock_cids.contains(&cid) {
+            return Ok((instance_id, Some(cid)));
+        }
+    }
+    Err(Status::resource_exhausted(
+        "could not allocate a unique guest vsock CID",
+    ))
 }
 
 pub struct NodeManagerParts {
@@ -308,6 +334,7 @@ impl NodeManager {
                 pending_reservations: BTreeSet::new(),
                 pending_slots: BTreeSet::new(),
                 pending_host_ids: BTreeSet::new(),
+                pending_vsock_cids: BTreeSet::new(),
                 draining: false,
                 revision: 0,
                 fence_baseline: None,
@@ -1183,6 +1210,18 @@ impl NodeManager {
         let slot = (0..self.pool.slots().saturating_sub(1))
             .find(|slot| !used_slots.contains(slot))
             .ok_or_else(|| Status::resource_exhausted("guest address pool is exhausted"))?;
+        let used_vsock_cids = state
+            .sandboxes
+            .values()
+            .filter_map(|record| record.instance.as_ref())
+            .filter(|instance| instance.phase != InstancePhaseRecord::Stopped)
+            .filter_map(|instance| self.backend.guest_vsock_cid(&instance.instance_id))
+            .chain(state.pending_vsock_cids.iter().copied())
+            .collect::<BTreeSet<_>>();
+        let (instance_id, vsock_cid) =
+            allocate_instance_id_with(&used_vsock_cids, random_instance_id, |instance_id| {
+                self.backend.guest_vsock_cid(instance_id)
+            })?;
         let held_host_id = state
             .sandboxes
             .get(&request.sandbox_id)
@@ -1204,10 +1243,12 @@ impl NodeManager {
                 Some(id)
             }
         };
+        if let Some(cid) = vsock_cid {
+            state.pending_vsock_cids.insert(cid);
+        }
         state.pending_slots.insert(slot);
         let baseline = state.fence_baseline.clone().unwrap_or_default();
         drop(state);
-        let instance_id = random_instance_id()?;
         debug_assert!(is_valid_instance_id(&instance_id));
         let attached = (|| {
             let link = self
@@ -1262,9 +1303,15 @@ impl NodeManager {
         if let Some(id) = host_id {
             state.pending_host_ids.remove(&id);
         }
+        if let Some(cid) = vsock_cid {
+            state.pending_vsock_cids.remove(&cid);
+        }
         let (link, evidence) = attached?;
         let Some(reservation) = state.reservations.get(&request.reservation_id).cloned() else {
             let _ = self.network.detach(&link);
+            if let Some(cid) = vsock_cid {
+                state.pending_vsock_cids.remove(&cid);
+            }
             return Err(Status::failed_precondition(
                 "reservation expired during preparation",
             ));
@@ -1304,17 +1351,28 @@ impl NodeManager {
         };
         if let Err(status) = self.persist_sandbox(&record) {
             let _ = self.network.detach(&instance.link);
+            if let Some(cid) = vsock_cid {
+                state.pending_vsock_cids.remove(&cid);
+            }
             return Err(status);
         }
         let mut bound = reservation;
         bound.bound = true;
-        self.inventory
-            .put_reservation(&bound)
-            .map_err(|error| internal("bind reservation", error))?;
+        if let Err(error) = self.inventory.put_reservation(&bound) {
+            let _ = self.inventory.remove_sandbox(&request.sandbox_id);
+            let _ = self.network.detach(&instance.link);
+            if let Some(cid) = vsock_cid {
+                state.pending_vsock_cids.remove(&cid);
+            }
+            return Err(internal("bind reservation", error));
+        }
         state
             .reservations
             .insert(bound.reservation_id.clone(), bound);
         state.sandboxes.insert(request.sandbox_id.clone(), record);
+        if let Some(cid) = vsock_cid {
+            state.pending_vsock_cids.remove(&cid);
+        }
         self.publish_locked(&mut state);
         info!(sandbox_id = %request.sandbox_id, instance_id, "prepared instance");
         Ok(self.prepare_response(&instance))

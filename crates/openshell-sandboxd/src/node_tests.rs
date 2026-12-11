@@ -167,6 +167,8 @@ pub fn test_config(state_dir: &std::path::Path) -> NodeConfig {
             jailer: None,
             stop_grace_seconds: 1,
         }),
+        #[cfg(feature = "qemu")]
+        qemu: None,
         guest: Some(GuestConfig {
             kernel: "/unused".into(),
             init: "/unused".into(),
@@ -197,6 +199,33 @@ pub fn test_config(state_dir: &std::path::Path) -> NodeConfig {
         },
         images: ImageConfig::default(),
     }
+}
+
+#[test]
+fn instance_id_allocation_retries_a_duplicate_backend_cid() {
+    let mut candidates = [Ok("0000000001".to_string()), Ok("0000000002".to_string())].into_iter();
+    let used = BTreeSet::from([7]);
+    let (instance_id, cid) = allocate_instance_id_with(
+        &used,
+        || candidates.next().expect("two candidates"),
+        |instance_id| match instance_id {
+            "0000000001" => Some(7),
+            "0000000002" => Some(8),
+            _ => None,
+        },
+    )
+    .unwrap();
+    assert_eq!(instance_id, "0000000002");
+    assert_eq!(cid, Some(8));
+}
+
+#[test]
+fn instance_id_allocation_keeps_backends_without_unique_vsock_cids_unchanged() {
+    let (instance_id, cid) =
+        allocate_instance_id_with(&BTreeSet::new(), || Ok("0000000001".to_string()), |_| None)
+            .unwrap();
+    assert_eq!(instance_id, "0000000001");
+    assert_eq!(cid, None);
 }
 
 /// Parts of a manager over `config`, with the Firecracker adapter built
