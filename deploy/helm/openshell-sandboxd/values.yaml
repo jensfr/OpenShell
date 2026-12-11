@@ -37,7 +37,7 @@ node:
     digest: ""
     # -- Image pull policy for `openshell-sandboxd`.
     pullPolicy: IfNotPresent
-  # -- Runtime backend enabled on `openshell-sandboxd` (`firecracker`).
+  # -- Runtime backend enabled on `openshell-sandboxd` (`firecracker` or `qemu`).
   backend: firecracker
   # -- Host path where `openshell-sandboxd` stores state, image cache, writable disks, and jailer chroots.
   hostStatePath: /var/lib/openshell-sandboxd
@@ -66,6 +66,29 @@ node:
       idCount: 4096
       # -- Parent cgroup path for jailed Firecracker processes.
       parentCgroup: openshell-sandboxd
+  qemu:
+    # -- Path to the worker-installed QEMU binary inside the node container.
+    binary: /host/qemu/bin/qemu-system-x86_64
+    # -- Worker path to the QEMU binary. Required when backend is `qemu`.
+    hostBinaryPath: ""
+    # -- Optional ELF loader path inside the node container.
+    dynamicLinker: ""
+    # -- Optional worker path to the ELF loader. Set with `dynamicLinker`.
+    hostDynamicLinkerPath: ""
+    # -- Library paths inside the node container. Set with the corresponding host paths.
+    libraryPaths: []
+    # -- Worker library directories mounted at the matching `libraryPaths` entries.
+    hostLibraryPaths: []
+    # -- Firmware directory path inside the node container.
+    firmwareDir: /host/qemu/firmware
+    # -- Worker firmware directory. Required when backend is `qemu`.
+    hostFirmwarePath: ""
+    # -- QEMU ROM data directory inside the node container.
+    dataDir: /host/qemu/data
+    # -- Worker QEMU data directory. Required when backend is `qemu`.
+    hostDataPath: ""
+    # -- Graceful shutdown timeout in seconds before QEMU is terminated.
+    stopGraceSeconds: 15
   guest:
     # -- Path inside the node container to the uncompressed guest kernel.
     kernelPath: /opt/openshell-sandboxd/guest/vmlinux

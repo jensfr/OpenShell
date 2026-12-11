@@ -87,6 +87,29 @@ spec:
               mountPath: {{ .Values.node.guest.kernelPath }}
               readOnly: true
             {{- end }}
+            {{- if eq .Values.node.backend "qemu" }}
+            - name: vhost-vsock
+              mountPath: /dev/vhost-vsock
+            - name: qemu-binary
+              mountPath: {{ .Values.node.qemu.binary }}
+              readOnly: true
+            - name: qemu-firmware
+              mountPath: {{ .Values.node.qemu.firmwareDir }}
+              readOnly: true
+            - name: qemu-data
+              mountPath: {{ .Values.node.qemu.dataDir }}
+              readOnly: true
+            {{- if .Values.node.qemu.dynamicLinker }}
+            - name: qemu-loader
+              mountPath: {{ .Values.node.qemu.dynamicLinker }}
+              readOnly: true
+            {{- end }}
+            {{- range $index, $path := .Values.node.qemu.libraryPaths }}
+            - name: qemu-library-{{ $index }}
+              mountPath: {{ $path }}
+              readOnly: true
+            {{- end }}
+            {{- end }}
       volumes:
         - name: config
           configMap:
@@ -116,6 +139,36 @@ spec:
           hostPath:
             path: {{ .Values.node.hostKernelPath }}
             type: File
+        {{- end }}
+        {{- if eq .Values.node.backend "qemu" }}
+        - name: vhost-vsock
+          hostPath:
+            path: /dev/vhost-vsock
+            type: CharDevice
+        - name: qemu-binary
+          hostPath:
+            path: {{ .Values.node.qemu.hostBinaryPath }}
+            type: File
+        - name: qemu-firmware
+          hostPath:
+            path: {{ .Values.node.qemu.hostFirmwarePath }}
+            type: Directory
+        - name: qemu-data
+          hostPath:
+            path: {{ .Values.node.qemu.hostDataPath }}
+            type: Directory
+        {{- if .Values.node.qemu.hostDynamicLinkerPath }}
+        - name: qemu-loader
+          hostPath:
+            path: {{ .Values.node.qemu.hostDynamicLinkerPath }}
+            type: File
+        {{- end }}
+        {{- range $index, $path := .Values.node.qemu.hostLibraryPaths }}
+        - name: qemu-library-{{ $index }}
+          hostPath:
+            path: {{ $path }}
+            type: Directory
+        {{- end }}
         {{- end }}
 ---
 # Headless Service selecting every `openshell-sandboxd` DaemonSet Pod so the

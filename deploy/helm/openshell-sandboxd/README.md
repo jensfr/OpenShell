@@ -14,11 +14,39 @@ See [`crates/openshell-sandboxd/README.md`](../../../crates/openshell-sandboxd/R
 for prerequisites, node-control mTLS setup, guest kernel build instructions,
 and local `kind` deployment commands (`mise run sandboxd:dev:*`).
 
+QEMU mode uses the binary, loader, libraries, firmware, and ROM data already
+installed on each selected worker. The chart mounts these inputs read-only and
+does not add QEMU to the daemon image. QEMU workers also need `/dev/kvm` and
+`/dev/vhost-vsock`.
+
+Set the node backend and gateway runtime together. Replace the example host
+paths with the worker's installed paths. The firmware and data directories must
+contain the PC BIOS (`bios-256k.bin`) and the ROMs for direct kernel boot.
+
+```yaml
+node:
+  backend: qemu
+  qemu:
+    hostBinaryPath: /worker/qemu/bin/qemu-system-x86_64
+    hostFirmwarePath: /worker/qemu/firmware
+    hostDataPath: /worker/qemu/data
+openshell:
+  gatewayConfig:
+    "openshell.drivers.kubernetes":
+      default_runtime: qemu-x86
+      runtimes:
+        qemu-x86:
+          type: qemu
+```
+
+QEMU mode does not filter guest-initiated VSOCK connections from the worker's
+host namespace. Review host VSOCK listeners before using it on a shared worker.
+
 ## Values
 
 | Key | Type | Default | Description |
 |-----|------|---------|-------------|
-| node.backend | string | `"firecracker"` | Runtime backend enabled on `openshell-sandboxd` (`firecracker`). |
+| node.backend | string | `"firecracker"` | Runtime backend enabled on `openshell-sandboxd` (`firecracker` or `qemu`). |
 | node.capacity.cpuMillis | int | `16000` | Allocatable CPU millicores per node. |
 | node.capacity.defaultWritableDiskMiB | int | `4096` | Default writable disk size per instance in MiB. |
 | node.capacity.diskMiB | int | `102400` | Allocatable writable disk space in MiB per node. |
@@ -51,6 +79,17 @@ and local `kind` deployment commands (`mise run sandboxd:dev:*`).
 | node.network.startupSelftest | string | `"denials"` | Startup behavioral fence self-test mode (`denials`, `full`, or `off`). |
 | node.network.verifyIntervalSeconds | int | `5` | Seconds between live nftables fence verification sweeps. |
 | node.nodeSelector | object | `{}` | Node selector restricting the `openshell-sandboxd` DaemonSet to qualified nodes. |
+| node.qemu.binary | string | `"/host/qemu/bin/qemu-system-x86_64"` | Path to the worker-installed QEMU binary inside the node container. |
+| node.qemu.dataDir | string | `"/host/qemu/data"` | QEMU ROM data directory inside the node container. |
+| node.qemu.dynamicLinker | string | `""` | Optional ELF loader path inside the node container. |
+| node.qemu.firmwareDir | string | `"/host/qemu/firmware"` | Firmware directory path inside the node container. |
+| node.qemu.hostBinaryPath | string | `""` | Worker path to the QEMU binary. Required when backend is `qemu`. |
+| node.qemu.hostDataPath | string | `""` | Worker QEMU data directory. Required when backend is `qemu`. |
+| node.qemu.hostDynamicLinkerPath | string | `""` | Optional worker path to the ELF loader. Set with `dynamicLinker`. |
+| node.qemu.hostFirmwarePath | string | `""` | Worker firmware directory. Required when backend is `qemu`. |
+| node.qemu.hostLibraryPaths | list | `[]` | Worker library directories mounted at the matching `libraryPaths` entries. |
+| node.qemu.libraryPaths | list | `[]` | Library paths inside the node container. Set with the corresponding host paths. |
+| node.qemu.stopGraceSeconds | int | `15` | Graceful shutdown timeout in seconds before QEMU is terminated. |
 | node.resources | object | `{}` | Container resource requests and limits for `openshell-sandboxd`. |
 | node.tolerations | list | `[]` | Tolerations applied to the `openshell-sandboxd` DaemonSet Pods. |
 | nodeControl.clientName | string | `"openshell-gateway"` | DNS SAN required on the gateway scheduler's client certificate. |

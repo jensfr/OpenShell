@@ -56,6 +56,13 @@ tests:
           path: spec.template.spec.hostPID
           value: true
       - template: templates/sandboxd-daemonset.yaml
+        documentIndex: 0
+        notContains:
+          path: spec.template.spec.volumes
+          any: true
+          content:
+            name: vhost-vsock
+      - template: templates/sandboxd-daemonset.yaml
         documentIndex: 1
         isKind:
           of: Service
@@ -90,3 +97,38 @@ tests:
         matchRegex:
           path: data["gateway.toml"]
           pattern: 'service_name = "openshell-sandboxd"'
+  - it: renders the worker-installed QEMU backend and its host inputs
+    release:
+      name: openshell
+      namespace: openshell
+    set:
+      node.backend: qemu
+      node.qemu.hostBinaryPath: /worker/qemu/bin/qemu-system-x86_64
+      node.qemu.hostFirmwarePath: /worker/qemu/firmware
+      node.qemu.hostDataPath: /worker/qemu/data
+    asserts:
+      - template: templates/sandboxd-configmap.yaml
+        matchRegex:
+          path: data["sandboxd.toml"]
+          pattern: 'backend = "qemu"'
+      - template: templates/sandboxd-configmap.yaml
+        matchRegex:
+          path: data["sandboxd.toml"]
+          pattern: 'binary = "/host/qemu/bin/qemu-system-x86_64"'
+      - template: templates/sandboxd-daemonset.yaml
+        documentIndex: 0
+        contains:
+          path: spec.template.spec.containers[0].volumeMounts
+          content:
+            name: qemu-binary
+            mountPath: /host/qemu/bin/qemu-system-x86_64
+            readOnly: true
+      - template: templates/sandboxd-daemonset.yaml
+        documentIndex: 0
+        contains:
+          path: spec.template.spec.volumes
+          content:
+            name: qemu-binary
+            hostPath:
+              path: /worker/qemu/bin/qemu-system-x86_64
+              type: File

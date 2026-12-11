@@ -14,5 +14,33 @@ See [`crates/openshell-sandboxd/README.md`](../../../crates/openshell-sandboxd/R
 for prerequisites, node-control mTLS setup, guest kernel build instructions,
 and local `kind` deployment commands (`mise run sandboxd:dev:*`).
 
+QEMU mode uses the binary, loader, libraries, firmware, and ROM data already
+installed on each selected worker. The chart mounts these inputs read-only and
+does not add QEMU to the daemon image. QEMU workers also need `/dev/kvm` and
+`/dev/vhost-vsock`.
+
+Set the node backend and gateway runtime together. Replace the example host
+paths with the worker's installed paths. The firmware and data directories must
+contain the PC BIOS (`bios-256k.bin`) and the ROMs for direct kernel boot.
+
+```yaml
+node:
+  backend: qemu
+  qemu:
+    hostBinaryPath: /worker/qemu/bin/qemu-system-x86_64
+    hostFirmwarePath: /worker/qemu/firmware
+    hostDataPath: /worker/qemu/data
+openshell:
+  gatewayConfig:
+    "openshell.drivers.kubernetes":
+      default_runtime: qemu-x86
+      runtimes:
+        qemu-x86:
+          type: qemu
+```
+
+QEMU mode does not filter guest-initiated VSOCK connections from the worker's
+host namespace. Review host VSOCK listeners before using it on a shared worker.
+
 {{ template "chart.valuesSection" . }}
 {{ template "helm-docs.versionFooter" . }}
