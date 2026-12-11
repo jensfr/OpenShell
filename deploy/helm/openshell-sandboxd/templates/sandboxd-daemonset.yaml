@@ -24,7 +24,7 @@ spec:
         {{- include "openshell-sandboxd.labels" . | nindent 8 }}
         app.kubernetes.io/component: node
       annotations:
-        checksum/config: {{ .Values.node | toJson | sha256sum }}
+        checksum/config: {{ (dict "node" .Values.node "nodeControl" .Values.nodeControl "supervisor" .Values.supervisor) | toJson | sha256sum }}
     spec:
       automountServiceAccountToken: false
       serviceAccountName: {{ $name }}-node
