@@ -22,6 +22,11 @@ does not add QEMU to the daemon image. QEMU workers also need `/dev/kvm` and
 Set the node backend and gateway runtime together. Replace the example host
 paths with the worker's installed paths. The firmware and data directories must
 contain the PC BIOS (`bios-256k.bin`) and the ROMs for direct kernel boot.
+Set `node.qemu.machine` to `q35` or `microvm`. The driver fixes KVM
+acceleration and selects PCI or MMIO VirtIO devices to match. Configure
+machine-specific options through `node.qemu.machineOptions`; the driver
+rejects properties outside its per-machine allowlist. It keeps device, disk,
+network, kernel, and fence arguments under driver control.
 
 ```yaml
 node:
@@ -30,6 +35,10 @@ node:
     hostBinaryPath: /worker/qemu/bin/qemu-system-x86_64
     hostFirmwarePath: /worker/qemu/firmware
     hostDataPath: /worker/qemu/data
+    machine: microvm
+    machineOptions:
+      - x-option-roms=off
+    cpuModel: host
 openshell:
   gatewayConfig:
     "openshell.drivers.kubernetes":

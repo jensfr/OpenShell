@@ -76,10 +76,11 @@ kubectl label node <node-name> openshell.ai/node-runtime=firecracker
 ```
 
 For QEMU workers, use a separate node label and matching `node.qemu.*` values
-in the chart. QEMU mode uses x86 `q35`, KVM acceleration, and direct process
-mode. It boots the configured guest kernel and disks, uses a TAP device for
-networking, and connects host shutdown control through `/dev/vhost-vsock`. It
-does not use Kata's shim or Firecracker's jailer.
+in the chart. QEMU mode supports x86 `q35` and `microvm` machines. The driver
+keeps KVM acceleration fixed and selects PCI or MMIO devices to match the
+configured machine. It boots the configured guest kernel and disks, uses a TAP
+device for networking, and connects host shutdown control through
+`/dev/vhost-vsock`. It does not use Kata's shim or Firecracker's jailer.
 The shutdown request starts from the host, but the backend does not filter
 guest-initiated VSOCK connections or create a per-VM VSOCK namespace. The
 DaemonSet uses the worker's host network namespace, which is the global VSOCK

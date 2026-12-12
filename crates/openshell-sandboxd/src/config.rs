@@ -12,7 +12,7 @@ pub use openshell_sandboxd_backend_firecracker::config::{
     FirecrackerConfig, JailerConfig, ProcessMode,
 };
 #[cfg(feature = "qemu")]
-pub use openshell_sandboxd_backend_qemu::config::QemuConfig;
+pub use openshell_sandboxd_backend_qemu::config::{QemuConfig, QemuMachine};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -360,10 +360,10 @@ max_instances = 4
     fn qemu_backend_config_is_accepted_and_validated() {
         let config = parse(&format!("backend = \"qemu\"\n{BASE}{QEMU_TABLE}")).unwrap();
         assert_eq!(config.backend, "qemu");
-        assert_eq!(
-            config.qemu.unwrap().binary,
-            PathBuf::from("/host/qemu-system-x86_64")
-        );
+        let qemu = config.qemu.unwrap();
+        assert_eq!(qemu.binary, PathBuf::from("/host/qemu-system-x86_64"));
+        assert_eq!(qemu.machine, QemuMachine::Q35);
+        assert_eq!(qemu.effective_machine_options(), ["acpi=off", "usb=off"]);
 
         let missing_libraries = format!(
             "backend = \"qemu\"\n{BASE}[qemu]\nbinary = \"/qemu\"\ndynamic_linker = \"/loader\"\nfirmware_dir = \"/firmware\"\ndata_dir = \"/data\"\n"
@@ -372,6 +372,21 @@ max_instances = 4
         assert!(
             error.contains("dynamic_linker and qemu.library_path"),
             "{error}"
+        );
+    }
+
+    #[cfg(feature = "qemu")]
+    #[test]
+    fn qemu_microvm_machine_and_properties_are_configurable() {
+        let text = format!(
+            "backend = \"qemu\"\n{BASE}[qemu]\nbinary = \"/qemu\"\nfirmware_dir = \"/firmware\"\ndata_dir = \"/data\"\nmachine = \"microvm\"\nmachine_options = [\"x-option-roms=off\", \"pit=off\"]\ncpu_model = \"host\"\n"
+        );
+        let config = parse(&text).unwrap();
+        let qemu = config.qemu.unwrap();
+        assert_eq!(qemu.machine, QemuMachine::Microvm);
+        assert_eq!(
+            qemu.effective_machine_options(),
+            ["x-option-roms=off", "pit=off"]
         );
     }
 

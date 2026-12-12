@@ -6,6 +6,9 @@
 {{- end -}}
 {{- if eq .Values.node.backend "qemu" -}}
 {{- $qemu := .Values.node.qemu -}}
+{{- if not (has $qemu.machine (list "q35" "microvm")) -}}
+{{- fail "node.qemu.machine must be q35 or microvm" -}}
+{{- end -}}
 {{- range $name, $path := dict "binary" $qemu.binary "firmwareDir" $qemu.firmwareDir "dataDir" $qemu.dataDir "hostBinaryPath" $qemu.hostBinaryPath "hostFirmwarePath" $qemu.hostFirmwarePath "hostDataPath" $qemu.hostDataPath -}}
 {{- if not (hasPrefix "/" $path) -}}
 {{- fail (printf "node.qemu.%s must be an absolute path" $name) -}}
@@ -84,6 +87,9 @@ data:
     {{- if eq .Values.node.backend "qemu" }}
     [qemu]
     binary = {{ .Values.node.qemu.binary | quote }}
+    machine = {{ .Values.node.qemu.machine | quote }}
+    machine_options = {{ toJson .Values.node.qemu.machineOptions }}
+    cpu_model = {{ .Values.node.qemu.cpuModel | quote }}
     firmware_dir = {{ .Values.node.qemu.firmwareDir | quote }}
     data_dir = {{ .Values.node.qemu.dataDir | quote }}
     stop_grace_seconds = {{ .Values.node.qemu.stopGraceSeconds | int64 }}

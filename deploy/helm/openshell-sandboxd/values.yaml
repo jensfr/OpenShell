@@ -69,6 +69,14 @@ node:
   qemu:
     # -- Path to the worker-installed QEMU binary inside the node container.
     binary: /host/qemu/bin/qemu-system-x86_64
+    # -- QEMU machine family (`q35` uses PCI; `microvm` uses VirtIO-MMIO).
+    machine: q35
+    # -- Allowlisted machine properties passed to QEMU. Defaults minimize q35 devices.
+    machineOptions:
+      - acpi=off
+      - usb=off
+    # -- QEMU CPU model. KVM acceleration remains fixed by the driver.
+    cpuModel: host
     # -- Worker path to the QEMU binary. Required when backend is `qemu`.
     hostBinaryPath: ""
     # -- Optional ELF loader path inside the node container.

@@ -22,6 +22,11 @@ does not add QEMU to the daemon image. QEMU workers also need `/dev/kvm` and
 Set the node backend and gateway runtime together. Replace the example host
 paths with the worker's installed paths. The firmware and data directories must
 contain the PC BIOS (`bios-256k.bin`) and the ROMs for direct kernel boot.
+Set `node.qemu.machine` to `q35` or `microvm`. The driver fixes KVM
+acceleration and selects PCI or MMIO VirtIO devices to match. Configure
+machine-specific options through `node.qemu.machineOptions`; the driver
+rejects properties outside its per-machine allowlist. It keeps device, disk,
+network, kernel, and fence arguments under driver control.
 
 ```yaml
 node:
@@ -30,6 +35,10 @@ node:
     hostBinaryPath: /worker/qemu/bin/qemu-system-x86_64
     hostFirmwarePath: /worker/qemu/firmware
     hostDataPath: /worker/qemu/data
+    machine: microvm
+    machineOptions:
+      - x-option-roms=off
+    cpuModel: host
 openshell:
   gatewayConfig:
     "openshell.drivers.kubernetes":
@@ -80,6 +89,7 @@ host namespace. Review host VSOCK listeners before using it on a shared worker.
 | node.network.verifyIntervalSeconds | int | `5` | Seconds between live nftables fence verification sweeps. |
 | node.nodeSelector | object | `{}` | Node selector restricting the `openshell-sandboxd` DaemonSet to qualified nodes. |
 | node.qemu.binary | string | `"/host/qemu/bin/qemu-system-x86_64"` | Path to the worker-installed QEMU binary inside the node container. |
+| node.qemu.cpuModel | string | `"host"` | QEMU CPU model. KVM acceleration remains fixed by the driver. |
 | node.qemu.dataDir | string | `"/host/qemu/data"` | QEMU ROM data directory inside the node container. |
 | node.qemu.dynamicLinker | string | `""` | Optional ELF loader path inside the node container. |
 | node.qemu.firmwareDir | string | `"/host/qemu/firmware"` | Firmware directory path inside the node container. |
@@ -89,6 +99,8 @@ host namespace. Review host VSOCK listeners before using it on a shared worker.
 | node.qemu.hostFirmwarePath | string | `""` | Worker firmware directory. Required when backend is `qemu`. |
 | node.qemu.hostLibraryPaths | list | `[]` | Worker library directories mounted at the matching `libraryPaths` entries. |
 | node.qemu.libraryPaths | list | `[]` | Library paths inside the node container. Set with the corresponding host paths. |
+| node.qemu.machine | string | `"q35"` | QEMU machine family (`q35` uses PCI; `microvm` uses VirtIO-MMIO). |
+| node.qemu.machineOptions | list | `["acpi=off","usb=off"]` | Allowlisted machine properties passed to QEMU. Defaults minimize q35 devices. |
 | node.qemu.stopGraceSeconds | int | `15` | Graceful shutdown timeout in seconds before QEMU is terminated. |
 | node.resources | object | `{}` | Container resource requests and limits for `openshell-sandboxd`. |
 | node.tolerations | list | `[]` | Tolerations applied to the `openshell-sandboxd` DaemonSet Pods. |
@@ -107,6 +119,7 @@ host namespace. Review host VSOCK listeners before using it on a shared worker.
 | openshell.gatewayConfig."openshell.drivers.kubernetes".sandboxd.tls.server_name | string | `"openshell-sandboxd"` |  |
 | openshell.gatewayConfig."openshell.drivers.kubernetes".scheduler | string | `"sandboxd"` |  |
 | openshell.gatewayConfig."openshell.drivers.kubernetes".supervisor_topology | string | `"gateway"` |  |
+| openshell.networkPolicy.enabled | bool | `false` |  |
 | openshell.server.extraVolumeMounts[0].mountPath | string | `"/etc/openshell/sandboxd-client-tls"` |  |
 | openshell.server.extraVolumeMounts[0].name | string | `"sandboxd-control-client-tls"` |  |
 | openshell.server.extraVolumeMounts[0].readOnly | bool | `true` |  |

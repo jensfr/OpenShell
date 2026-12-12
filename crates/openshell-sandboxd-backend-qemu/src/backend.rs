@@ -27,7 +27,6 @@ use crate::BACKEND_NAME;
 use crate::config::QemuConfig;
 use crate::evidence::{FENCE_SCHEMA, QemuFenceEvidence, guest_vsock_cid};
 
-const REQUIRED_DEVICES: &[&str] = &["virtio-blk-pci", "virtio-net-pci", "vhost-vsock-pci"];
 const CONTROL_TIMEOUT: Duration = Duration::from_secs(2);
 
 #[derive(Clone, Copy)]
@@ -106,13 +105,14 @@ pub fn probe(config: &QemuConfig) -> anyhow::Result<String> {
     anyhow::ensure!(
         machines
             .lines()
-            .any(|line| line.split_whitespace().next() == Some("q35")),
-        "{} does not list the q35 machine type",
-        config.binary.display()
+            .any(|line| line.split_whitespace().next() == Some(config.machine.qemu_name())),
+        "{} does not list the {} machine type",
+        config.binary.display(),
+        config.machine.qemu_name()
     );
 
     let devices = output_text(&run(config, &["-device", "help"])?);
-    for device in REQUIRED_DEVICES {
+    for device in config.machine.required_devices() {
         anyhow::ensure!(
             devices.lines().any(|line| {
                 line.split(|character: char| {
@@ -173,8 +173,8 @@ impl QemuBackend {
             "-L",
             launch.instance_dir.join("qemu-firmware").into_os_string(),
         );
-        push_pair(&mut args, "-machine", "q35,acpi=off,usb=off,accel=kvm");
-        push_pair(&mut args, "-cpu", "host");
+        push_pair(&mut args, "-machine", self.config.machine_argument());
+        push_pair(&mut args, "-cpu", self.config.cpu_model.clone());
         push_pair(&mut args, "-smp", launch.vcpus.to_string());
         push_pair(&mut args, "-m", format!("{}M", launch.memory_mib));
         push_pair(&mut args, "-kernel", disks.kernel.as_os_str());
@@ -222,7 +222,7 @@ impl QemuBackend {
             push_pair(
                 &mut args,
                 "-device",
-                format!("virtio-blk-pci,drive={node},serial={serial}"),
+                self.config.machine.virtio_blk_device(node, serial),
             );
         }
 
@@ -233,7 +233,7 @@ impl QemuBackend {
         push_pair(
             &mut args,
             "-device",
-            format!("vhost-vsock-pci,guest-cid={guest_cid}"),
+            self.config.machine.vsock_device(guest_cid),
         );
         if let Some(link) = &launch.link {
             push_pair(
@@ -244,11 +244,13 @@ impl QemuBackend {
                     link.tap_device
                 ),
             );
-            // Direct kernel boot does not use PXE. Disable the NIC option ROM.
+            // Direct kernel boot does not use PXE. PCI NICs need no option ROM.
             push_pair(
                 &mut args,
                 "-device",
-                format!("virtio-net-pci,netdev=net0,mac={},romfile=", link.guest_mac),
+                self.config
+                    .machine
+                    .virtio_net_device(link.guest_mac.as_str()),
             );
         }
         Ok(args)
@@ -539,11 +541,14 @@ mod tests {
     use std::os::unix::fs::PermissionsExt as _;
 
     use super::*;
+    use crate::config::QemuMachine;
     use openshell_sandboxd_backend_interface::HostIdentity;
     use openshell_sandboxd_common::network::GuestLink;
 
-    const DEVICES: &str =
+    const PCI_DEVICES: &str =
         "name \"virtio-blk-pci\"\nname \"virtio-net-pci\"\nname \"vhost-vsock-pci\"";
+    const MMIO_DEVICES: &str =
+        "name \"virtio-blk-device\"\nname \"virtio-net-device\"\nname \"vhost-vsock-device\"";
 
     fn mock_qemu(devices: &str) -> (tempfile::TempDir, QemuConfig) {
         let directory = tempfile::tempdir().unwrap();
@@ -551,7 +556,7 @@ mod tests {
         std::fs::write(
             &binary,
             format!(
-                "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'QEMU emulator version 10.1.0' ;;\n  -machine) echo 'q35 Standard PC (Q35 + ICH9, 2009)' ;;\n  -device) printf '%s\\n' '{devices}' ;;\n  *) exit 2 ;;\nesac\n"
+                "#!/bin/sh\ncase \"$1\" in\n  --version) echo 'QEMU emulator version 10.1.0' ;;\n  -machine) printf '%s\\n' 'q35 Standard PC (Q35 + ICH9, 2009)' 'microvm minimalist machine' ;;\n  -device) printf '%s\\n' '{devices}' ;;\n  *) exit 2 ;;\nesac\n"
             ),
         )
         .unwrap();
@@ -571,6 +576,9 @@ mod tests {
                 library_path: Vec::new(),
                 firmware_dir,
                 data_dir,
+                machine: QemuMachine::Q35,
+                machine_options: Some(vec!["acpi=off".into(), "usb=off".into()]),
+                cpu_model: "host".into(),
                 stop_grace_seconds: 1,
             },
         )
@@ -609,7 +617,7 @@ mod tests {
 
     #[test]
     fn probe_accepts_qemu_with_required_devices() {
-        let (_directory, config) = mock_qemu(DEVICES);
+        let (_directory, config) = mock_qemu(PCI_DEVICES);
         assert_eq!(probe(&config).unwrap(), "QEMU emulator version 10.1.0");
     }
 
@@ -622,7 +630,7 @@ mod tests {
 
     #[test]
     fn qemu_arguments_keep_disk_order_and_unique_vsock_cid() {
-        let (_directory, config) = mock_qemu(DEVICES);
+        let (_directory, config) = mock_qemu(PCI_DEVICES);
         let backend = QemuBackend::new(config, "QEMU emulator version 10.1.0".into());
         let launch = launch(Path::new("/state/instances/0123456789"));
         let args = backend.command_args(&launch).unwrap();
@@ -650,6 +658,10 @@ mod tests {
             args.iter()
                 .any(|argument| argument == "q35,acpi=off,usb=off,accel=kvm")
         );
+        assert!(
+            args.windows(2)
+                .any(|pair| pair[0] == "-cpu" && pair[1] == "host")
+        );
         let append = args
             .windows(2)
             .find(|pair| pair[0] == "-append")
@@ -659,8 +671,41 @@ mod tests {
     }
 
     #[test]
+    fn microvm_uses_mmio_devices_and_configured_machine_properties() {
+        let (_directory, mut config) = mock_qemu(MMIO_DEVICES);
+        config.machine = QemuMachine::Microvm;
+        config.machine_options = Some(vec!["x-option-roms=off".into(), "pit=off".into()]);
+        config.cpu_model = "host".into();
+        assert_eq!(probe(&config).unwrap(), "QEMU emulator version 10.1.0");
+
+        let backend = QemuBackend::new(config, "QEMU emulator version 10.1.0".into());
+        let launch = launch(Path::new("/state/instances/0123456789"));
+        let args = backend.command_args(&launch).unwrap();
+        let args = args
+            .iter()
+            .map(|argument| argument.to_string_lossy().into_owned())
+            .collect::<Vec<_>>();
+        assert!(args.windows(2).any(|pair| {
+            pair[0] == "-machine" && pair[1] == "microvm,x-option-roms=off,pit=off,accel=kvm"
+        }));
+        assert!(args.iter().any(|argument| {
+            argument == "virtio-blk-device,drive=runtime,serial=openshell-runtime"
+        }));
+        let cid = guest_vsock_cid(&launch.instance_id).unwrap();
+        assert!(
+            args.iter()
+                .any(|argument| argument == &format!("vhost-vsock-device,guest-cid={cid}"))
+        );
+        assert!(
+            args.iter().any(|argument| {
+                argument == "virtio-net-device,netdev=net0,mac=02:6f:0a:ef:00:02"
+            })
+        );
+    }
+
+    #[test]
     fn qemu_reports_vm_disk_workload_and_direct_profile() {
-        let (_directory, config) = mock_qemu(DEVICES);
+        let (_directory, config) = mock_qemu(PCI_DEVICES);
         let backend = QemuBackend::new(config, "QEMU emulator version 10.1.0".into());
         assert_eq!(backend.describe().binding.name, BACKEND_NAME);
         assert_eq!(backend.describe().binding.profile, "direct");
@@ -675,7 +720,7 @@ mod tests {
 
     #[test]
     fn firmware_overlay_links_host_files_without_copying_them() {
-        let (_directory, config) = mock_qemu(DEVICES);
+        let (_directory, config) = mock_qemu(PCI_DEVICES);
         let backend = QemuBackend::new(config.clone(), "QEMU emulator version 10.1.0".into());
         let instance_dir = tempfile::tempdir().unwrap();
         backend.prepare_firmware_dir(instance_dir.path()).unwrap();
@@ -689,7 +734,7 @@ mod tests {
 
     #[test]
     fn host_loader_and_library_path_wrap_the_host_binary() {
-        let (_directory, mut config) = mock_qemu(DEVICES);
+        let (_directory, mut config) = mock_qemu(PCI_DEVICES);
         config.dynamic_linker = Some("/host/ld-linux-x86-64.so.2".into());
         config.library_path = vec!["/host/lib64".into(), "/host/usr/lib64".into()];
         let command = qemu_command(&config, &["--version"]);
