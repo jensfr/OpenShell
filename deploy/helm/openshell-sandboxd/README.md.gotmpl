@@ -39,6 +39,9 @@ node:
     machineOptions:
       - x-option-roms=off
     cpuModel: host
+    diskCache:
+      direct: false
+      dropCache: true
 openshell:
   gatewayConfig:
     "openshell.drivers.kubernetes":

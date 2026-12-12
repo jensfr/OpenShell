@@ -39,6 +39,9 @@ node:
     machineOptions:
       - x-option-roms=off
     cpuModel: host
+    diskCache:
+      direct: false
+      dropCache: true
 openshell:
   gatewayConfig:
     "openshell.drivers.kubernetes":
@@ -91,6 +94,8 @@ host namespace. Review host VSOCK listeners before using it on a shared worker.
 | node.qemu.binary | string | `"/host/qemu/bin/qemu-system-x86_64"` | Path to the worker-installed QEMU binary inside the node container. |
 | node.qemu.cpuModel | string | `"host"` | QEMU CPU model. KVM acceleration remains fixed by the driver. |
 | node.qemu.dataDir | string | `"/host/qemu/data"` | QEMU ROM data directory inside the node container. |
+| node.qemu.diskCache.direct | bool | `false` | Use direct I/O instead of the host page cache. |
+| node.qemu.diskCache.dropCache | bool | `true` | Drop host page-cache entries when QEMU activates a file-backed disk. |
 | node.qemu.dynamicLinker | string | `""` | Optional ELF loader path inside the node container. |
 | node.qemu.firmwareDir | string | `"/host/qemu/firmware"` | Firmware directory path inside the node container. |
 | node.qemu.hostBinaryPath | string | `""` | Worker path to the QEMU binary. Required when backend is `qemu`. |

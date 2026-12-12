@@ -27,6 +27,10 @@ deployment. For example:
 machine = "microvm"
 machine_options = ["x-option-roms=off"]
 cpu_model = "host"
+
+[qemu.disk_cache]
+direct = false
+drop_cache = true
 ```
 
 The default remains `q35` with ACPI and USB disabled. The driver does not
@@ -34,6 +38,10 @@ accept arbitrary QEMU arguments. It owns kernel, disk, TAP, vsock, and resource
 arguments so machine tuning cannot replace the sandbox's launch or network
 configuration. Leave PIT/PIC options at their defaults unless the selected
 host CPU exposes the timer support required by the guest.
+`disk_cache.direct` and `disk_cache.drop_cache` control the host file cache.
+Set `drop_cache=false` only with an immutable base disk, private writable
+disks, and no external writers. Guest flushes remain enabled; the driver does
+not expose QEMU's `no-flush` switch.
 
 The node uses a host-initiated vsock connection for graceful shutdown. The
 node daemon assigns a host-unique guest CID and reports it in QEMU-specific

@@ -77,6 +77,11 @@ node:
       - usb=off
     # -- QEMU CPU model. KVM acceleration remains fixed by the driver.
     cpuModel: host
+    diskCache:
+      # -- Use direct I/O instead of the host page cache.
+      direct: false
+      # -- Drop host page-cache entries when QEMU activates a file-backed disk.
+      dropCache: true
     # -- Worker path to the QEMU binary. Required when backend is `qemu`.
     hostBinaryPath: ""
     # -- Optional ELF loader path inside the node container.

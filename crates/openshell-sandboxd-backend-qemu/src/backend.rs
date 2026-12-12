@@ -212,10 +212,14 @@ impl QemuBackend {
                 "driver": "raw",
                 "node-name": node,
                 "read-only": read_only,
-                "cache": {"direct": false, "no-flush": false},
+                "cache": {
+                    "direct": self.config.disk_cache.direct,
+                    "no-flush": false,
+                },
                 "file": {
                     "driver": "file",
                     "filename": path.display().to_string(),
+                    "drop-cache": self.config.disk_cache.drop_cache,
                 },
             });
             push_pair(&mut args, "-blockdev", block.to_string());
@@ -579,6 +583,7 @@ mod tests {
                 machine: QemuMachine::Q35,
                 machine_options: Some(vec!["acpi=off".into(), "usb=off".into()]),
                 cpu_model: "host".into(),
+                disk_cache: crate::config::QemuDiskCacheConfig::default(),
                 stop_grace_seconds: 1,
             },
         )
@@ -676,6 +681,8 @@ mod tests {
         config.machine = QemuMachine::Microvm;
         config.machine_options = Some(vec!["x-option-roms=off".into(), "pit=off".into()]);
         config.cpu_model = "host".into();
+        config.disk_cache.direct = true;
+        config.disk_cache.drop_cache = false;
         assert_eq!(probe(&config).unwrap(), "QEMU emulator version 10.1.0");
 
         let backend = QemuBackend::new(config, "QEMU emulator version 10.1.0".into());
@@ -701,6 +708,14 @@ mod tests {
                 argument == "virtio-net-device,netdev=net0,mac=02:6f:0a:ef:00:02"
             })
         );
+        let block = args
+            .windows(2)
+            .find(|pair| pair[0] == "-blockdev")
+            .map(|pair| serde_json::from_str::<serde_json::Value>(&pair[1]).unwrap())
+            .expect("QEMU block device configuration");
+        assert!(block["cache"]["direct"].as_bool().unwrap());
+        assert!(!block["cache"]["no-flush"].as_bool().unwrap());
+        assert!(!block["file"]["drop-cache"].as_bool().unwrap());
     }
 
     #[test]

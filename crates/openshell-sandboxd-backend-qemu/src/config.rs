@@ -79,6 +79,30 @@ impl QemuMachine {
 
 #[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
 #[serde(deny_unknown_fields)]
+pub struct QemuDiskCacheConfig {
+    /// Use direct I/O instead of the host page cache.
+    #[serde(default)]
+    pub direct: bool,
+    /// Drop host page-cache entries when QEMU activates a file-backed disk.
+    #[serde(default = "default_drop_cache")]
+    pub drop_cache: bool,
+}
+
+const fn default_drop_cache() -> bool {
+    true
+}
+
+impl Default for QemuDiskCacheConfig {
+    fn default() -> Self {
+        Self {
+            direct: false,
+            drop_cache: default_drop_cache(),
+        }
+    }
+}
+
+#[derive(Clone, Debug, Deserialize, PartialEq, Eq)]
+#[serde(deny_unknown_fields)]
 pub struct QemuConfig {
     /// Host-provided QEMU system emulator, mounted into the daemon container.
     pub binary: PathBuf,
@@ -101,6 +125,9 @@ pub struct QemuConfig {
     /// QEMU CPU model passed as one `-cpu` argument.
     #[serde(default = "default_cpu_model")]
     pub cpu_model: String,
+    /// File-backed disk cache policy. Guest flushes remain enabled.
+    #[serde(default)]
+    pub disk_cache: QemuDiskCacheConfig,
     /// Seconds allowed for guest flush before QEMU is terminated.
     #[serde(default = "default_stop_grace")]
     pub stop_grace_seconds: u64,
@@ -213,6 +240,7 @@ mod tests {
             machine: QemuMachine::default(),
             machine_options: None,
             cpu_model: default_cpu_model(),
+            disk_cache: QemuDiskCacheConfig::default(),
             stop_grace_seconds: 15,
         }
     }
@@ -337,5 +365,12 @@ mod tests {
             config.machine.virtio_net_device("02:6f:0a:ef:00:02"),
             "virtio-net-device,netdev=net0,mac=02:6f:0a:ef:00:02"
         );
+    }
+
+    #[test]
+    fn disk_cache_defaults_preserve_buffered_io_and_flushes() {
+        let config = config();
+        assert!(!config.disk_cache.direct);
+        assert!(config.disk_cache.drop_cache);
     }
 }

@@ -97,6 +97,9 @@ data:
     dynamic_linker = {{ .Values.node.qemu.dynamicLinker | quote }}
     library_path = {{ toJson .Values.node.qemu.libraryPaths }}
     {{- end }}
+    [qemu.disk_cache]
+    direct = {{ .Values.node.qemu.diskCache.direct }}
+    drop_cache = {{ .Values.node.qemu.diskCache.dropCache }}
     {{- end }}
 
     [guest]

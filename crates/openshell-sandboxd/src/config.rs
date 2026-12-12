@@ -12,7 +12,7 @@ pub use openshell_sandboxd_backend_firecracker::config::{
     FirecrackerConfig, JailerConfig, ProcessMode,
 };
 #[cfg(feature = "qemu")]
-pub use openshell_sandboxd_backend_qemu::config::{QemuConfig, QemuMachine};
+pub use openshell_sandboxd_backend_qemu::config::{QemuConfig, QemuDiskCacheConfig, QemuMachine};
 
 #[derive(Clone, Debug, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -379,7 +379,7 @@ max_instances = 4
     #[test]
     fn qemu_microvm_machine_and_properties_are_configurable() {
         let text = format!(
-            "backend = \"qemu\"\n{BASE}[qemu]\nbinary = \"/qemu\"\nfirmware_dir = \"/firmware\"\ndata_dir = \"/data\"\nmachine = \"microvm\"\nmachine_options = [\"x-option-roms=off\", \"pit=off\"]\ncpu_model = \"host\"\n"
+            "backend = \"qemu\"\n{BASE}[qemu]\nbinary = \"/qemu\"\nfirmware_dir = \"/firmware\"\ndata_dir = \"/data\"\nmachine = \"microvm\"\nmachine_options = [\"x-option-roms=off\", \"pit=off\"]\ncpu_model = \"host\"\n[qemu.disk_cache]\ndirect = true\ndrop_cache = false\n"
         );
         let config = parse(&text).unwrap();
         let qemu = config.qemu.unwrap();
@@ -388,6 +388,8 @@ max_instances = 4
             qemu.effective_machine_options(),
             ["x-option-roms=off", "pit=off"]
         );
+        assert!(qemu.disk_cache.direct);
+        assert!(!qemu.disk_cache.drop_cache);
     }
 
     #[test]
